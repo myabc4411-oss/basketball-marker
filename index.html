@@ -503,7 +503,7 @@
   .mm-b.ok  { border-color:var(--made); color:var(--made); }
 </style>
 </head>
-<body data-mode="shot">
+<body data-mode="count">
 
 <!-- ── 업로드 화면 ── -->
 <div id="upload-screen">
@@ -527,7 +527,7 @@
   <div id="topbar">
     <span class="tb-title">🏀 SHOT MARKER</span>
     <span class="tb-sep">|</span>
-    <button id="btn-mode" title="모드 전환">🎯 슛 모드</button>
+    <button id="btn-mode" title="모드 전환">🔢 카운트 모드</button>
     <span class="tb-sep">|</span>
     <span class="tb-time" id="tb-time">0.0s / 0.0s</span>
     <span class="tb-sep">|</span>
@@ -590,6 +590,8 @@
     <div class="sep"></div>
     <div class="btn prev" id="btn-prev-vid"><span id="lbl-prev">P</span> 이전 영상</div>
     <div class="btn next" id="btn-next-vid"><span id="lbl-next">N</span> 다음 영상</div>
+    <div class="btn cancel" id="btn-convert" style="cursor:pointer">🔄 슛 기록 → 카운트로 변환</div>
+    <div class="btn cancel" id="btn-unconvert" style="cursor:pointer;display:none">↩ 변환 되돌리기</div>
     <div class="btn cancel" id="btn-export-work" style="cursor:pointer">📤 작업 내보내기</div>
     <div class="btn save" id="btn-save"><span id="lbl-save">S</span> EDL·자막 저장</div>
   </div>
@@ -712,7 +714,7 @@ let fileName     = '';
 let duration     = 0;
 let flashTimer   = null;
 
-let mode              = 'shot';   // 'shot'(슛 모드: 컷+자막) | 'count'(카운트 모드: 컷 없이 자막만)
+let mode              = 'count';  // 'count'(카운트 모드: 컷 없이 자막만, 기본) | 'shot'(슛 모드: 컷+자막)
 
 let loadToken = 0;
 let fpsToken  = 0;
@@ -745,7 +747,7 @@ let tlFps = [0, 24, 25, 30, 50, 60].includes(parseInt(lsGet('bm_tlfps'), 10)) ? 
 const edlFps = vd => tlFps || vd.fps;
 
 try {
-  if (sessionStorage.getItem('bm_mode') === 'count') mode = 'count';
+  if (sessionStorage.getItem('bm_mode') === 'shot') mode = 'shot';
 } catch(e) {}
 
 // ==========================================
@@ -1495,6 +1497,60 @@ async function importWorkInEditor(file) {
   flash(`📥 ${hit}개 영상의 기록을 불러왔어요`, 'var(--in-pt)');
 }
 
+
+// ==========================================
+// 슛 모드 기록 → 카운트 모드 기록으로 변환
+//   슛 마커(컷+자막)는 OUT 시각이 곧 자막 시각이라, 그 시각에 성공/실패 자막만 남기면 됨
+// ==========================================
+let convBackup = null;
+try { convBackup = localStorage.getItem('bm_conv_backup'); } catch(e) {}
+function updateConvUI() {
+  const b = document.getElementById('btn-unconvert');
+  if (b) b.style.display = convBackup ? '' : 'none';
+}
+function convertShotsToCount() {
+  if (typeof review !== 'undefined' && review.active) { flash('후보 확인을 먼저 끝내 주세요', '#f88'); return; }
+  const n = videoData.reduce((a, v) => a + v.allMarkers.filter(m => !m.sub).length, 0);
+  if (!n) { flash('변환할 슛 기록이 없어요', '#888'); return; }
+  const ok = confirm(`슛 모드 기록 ${n}개를 카운트 모드 기록으로 바꿀까요?\n\n· 성공/실패 시각과 개수는 그대로예요.\n· 슛 구간(컷) 정보는 없어져요. (카운트 모드는 자막만 만들어요)\n· 나중에 "변환 되돌리기"로 원래대로 돌릴 수 있어요.`);
+  if (!ok) return;
+  convBackup = JSON.stringify(videoData.map(v => ({ fileName: v.fileName, allMarkers: v.allMarkers })));
+  try { localStorage.setItem('bm_conv_backup', convBackup); } catch(e) {}
+  videoData.forEach(vd => {
+    const next = vd.allMarkers.map(m => m.sub ? m : { ...m, in: m.out, sub: true, seq: ++seqCounter });
+    next.sort((a, b) => a.out - b.out || (a.seq || 0) - (b.seq || 0));
+    vd.allMarkers.length = 0;                 // 같은 배열을 유지
+    next.forEach(m => vd.allMarkers.push(m));
+    syncVd(vd);
+  });
+  redoStack = []; countRedo = []; pendingIn = null;
+  syncShots();
+  setMode('count', true);
+  renderMarkers(); updateUI(); saveSession(); updateConvUI();
+  flash(`🔄 ${n}개를 카운트 기록으로 바꿨어요`, 'var(--count)');
+}
+function undoConvert() {
+  if (!convBackup) { flash('되돌릴 변환이 없어요', '#888'); return; }
+  if (!confirm('변환 이후에 새로 찍은 카운트 기록은 사라지고, 변환 직전 상태로 돌아가요. 되돌릴까요?')) return;
+  let snap; try { snap = JSON.parse(convBackup); } catch(e) { flash('백업을 읽지 못했어요', '#f88'); return; }
+  let hit = 0;
+  videoData.forEach(vd => {
+    const s = snap.find(x => x.fileName === vd.fileName); if (!s) return;
+    vd.allMarkers.length = 0; s.allMarkers.forEach(m => vd.allMarkers.push(m));
+    syncVd(vd); hit++;
+  });
+  s_clearConv();
+  redoStack = []; countRedo = []; pendingIn = null;
+  syncShots();
+  setMode('shot', true);
+  renderMarkers(); updateUI(); saveSession();
+  flash(`↩ ${hit}개 영상을 변환 전으로 되돌렸어요`, 'var(--in-pt)');
+}
+function s_clearConv() { convBackup = null; try { localStorage.removeItem('bm_conv_backup'); } catch(e) {} updateConvUI(); }
+document.getElementById('btn-convert').addEventListener('click', convertShotsToCount);
+document.getElementById('btn-unconvert').addEventListener('click', undoConvert);
+updateConvUI();
+
 // ==========================================
 // 마커 추가
 // ==========================================
@@ -1698,6 +1754,8 @@ function openMenu() {
   items.push(`<button class="mm-b pri" data-m="review"${pend ? '' : ' style="opacity:.45"'}>❓ 후보 확인 시작 <small>${pend ? `확인할 후보 ${pend}개 — 성공/실패를 눌러 정하세요` : '확인할 후보가 없어요'}</small></button>`);
   items.push(`<button class="mm-b" data-m="all"${autoN ? '' : ' style="opacity:.45"'}>👀 자동 결과 전부 훑어보기 <small>${autoN ? `자동으로 잡은 슛 ${autoN}개를 하나씩 확인` : '자동 탐지 결과를 불러오면 쓸 수 있어요'}</small></button>`);
   items.push(`<button class="mm-b" data-m="redo">↪ 방금 취소한 것 복구</button>`);
+  items.push(`<button class="mm-b" data-m="convert">🔄 슛 기록 → 카운트로 변환 <small>슛 모드로 찍은 성공/실패를 카운트 모드 기록(자막만)으로 바꿔요</small></button>`);
+  if (convBackup) items.push(`<button class="mm-b" data-m="unconvert">↩ 변환 되돌리기</button>`);
   items.push(`<div class="mm-t">작업 옮기기</div>`);
   items.push(`<button class="mm-b" data-m="export">📤 작업 내보내기 (.json) <small>폰에서 한 작업을 PC로 옮기거나 백업할 때</small></button>`);
   items.push(`<button class="mm-b" data-m="import">📥 작업 불러오기 (.json) <small>PC에서 자동 탐지한 결과를 이 영상에 적용</small></button>`);
@@ -1716,6 +1774,8 @@ mmenu.addEventListener('click', e => {
   if (m === 'review') { if (pendingReviewCount()) startReview(); else flash('확인할 후보가 없어요', '#888'); }
   else if (m === 'all') { if (videoData.some(v => v.allMarkers.some(x => x.auto))) startReview(true); else flash('자동 탐지 결과가 없어요', '#888'); }
   else if (m === 'redo') doRedo();
+  else if (m === 'convert') convertShotsToCount();
+  else if (m === 'unconvert') undoConvert();
   else if (m === 'export') exportWork();
   else if (m === 'import') document.getElementById('import-input2').click();
   else if (m === 'settings') openSettings();
