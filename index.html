@@ -575,7 +575,7 @@
   <div id="auto-bar"></div>
 
   <div id="controls">
-    <div class="btn"><span id="lbl-play">Space</span> 재생/정지</div>
+    <div class="btn"><span id="lbl-play">K</span> 재생/정지</div>
     <div class="btn"><span id="lbl-back">J</span> -3초</div>
     <div class="btn"><span id="lbl-fwd">L</span> +3초</div>
     <div class="btn"><span id="lbl-slower">[</span><span id="lbl-faster">]</span> 배속</div>
@@ -638,7 +638,7 @@
   <div class="sp-box">
     <div class="sp-title">⚙ 키보드 커스텀</div>
     <div class="sp-sec-title">재생 컨트롤</div>
-    <div class="sp-row"><div class="sp-label">재생 / 정지</div><input class="sp-key-input" data-action="play"   readonly value="Space"></div>
+    <div class="sp-row"><div class="sp-label">재생 / 정지</div><input class="sp-key-input" data-action="play"   readonly value="K"></div>
     <div class="sp-row"><div class="sp-label">뒤로 3초</div>   <input class="sp-key-input" data-action="back"   readonly value="j"></div>
     <div class="sp-row"><div class="sp-label">앞으로 3초</div> <input class="sp-key-input" data-action="fwd"    readonly value="l"></div>
     <div class="sp-row"><div class="sp-label">배속 내리기</div><input class="sp-key-input" data-action="slower" readonly value="["></div>
@@ -754,7 +754,7 @@ try {
 // 키 설정
 // ==========================================
 let KEYS = {
-  play:' ', back:'j', fwd:'l', slower:'[', faster:']',
+  play:'k', back:'j', fwd:'l', slower:'[', faster:']',
   in:'i', made:'a', missed:'x', undo:'z', prev:'p', next:'n', save:'s',
   mode:'m', auto:'g',
 };
@@ -1662,7 +1662,10 @@ document.addEventListener('keydown', e => {
 
   if (handleAutoKey(e)) return;   // 자동 탐지: 골대 지정 취소 / 후보 확인 키
 
-  const act = actionFor(keyOf(e));
+  let kk = keyOf(e);
+  // 스페이스는 보조 재생/정지 키 (다른 동작에 지정돼 있지 않을 때만)
+  if (kk === ' ' && !Object.values(KEYS).includes(' ')) kk = KEYS.play;
+  const act = actionFor(kk);
   if (!act) return;
   e.preventDefault();
 
